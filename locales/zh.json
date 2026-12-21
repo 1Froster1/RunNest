@@ -1,0 +1,13 @@
+{
+  "app.name": "DevDock",
+  "dock.confirm": "添加项目",
+  "dock.name": "项目名称",
+  "dock.cancel": "取消",
+  "dock.projects": "工作区",
+  "dock.add": "选择项目目录",
+  "dock.intro": "添加本地项目，集中查看服务和运行日志。",
+  "dock.empty": "尚未配置服务",
+  "dock.path": "项目目录",
+  "dock.session": "项目列表仅在本次会话中保留",
+  "dock.error": "无法打开目录选择器，请重试"
+}

@@ -1,0 +1,82 @@
+package dev.devdock;
+
+import java.io.IOException;
+import java.nio.file.*;
+import java.util.*;
+import javax.sql.DataSource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public class WorkspaceStore {
+    public record Service(String name, String directory, String command, Integer port,
+                          List<String> dependencies) {}
+    public record Workspace(String root, String name, String note, List<Service> services) {}
+
+    private final JdbcTemplate db;
+    private final TransactionTemplate tx;
+
+    public WorkspaceStore(DataSource source) {
+        db = new JdbcTemplate(source);
+        tx = new TransactionTemplate(new DataSourceTransactionManager(source));
+        db.execute("CREATE TABLE IF NOT EXISTS workspace(root TEXT PRIMARY KEY, name TEXT NOT NULL, note TEXT NOT NULL, recent INTEGER)");
+        db.execute("CREATE TABLE IF NOT EXISTS service(root TEXT, name TEXT, directory TEXT, command TEXT, port INTEGER, PRIMARY KEY(root,name))");
+        db.execute("CREATE TABLE IF NOT EXISTS dependency(root TEXT, service TEXT, target TEXT, PRIMARY KEY(root,service,target))");
+    }
+
+    public void save(Workspace workspace) throws IOException {
+        Path root = Path.of(workspace.root()).toRealPath();
+        if (!root.isAbsolute() || !Files.isDirectory(root) || workspace.name().isBlank())
+            throw new IllegalArgumentException("Invalid workspace");
+        Map<String, Service> services = new HashMap<>();
+        for (Service service : workspace.services()) {
+            Path directory = Path.of(service.directory());
+            if (service.name().isBlank() || service.command().isBlank()
+                    || services.put(service.name(), service) != null
+                    || directory.isAbsolute() || !Files.isDirectory(root.resolve(directory))
+                    || !root.resolve(directory).toRealPath().startsWith(root)
+                    || service.port() != null && (service.port() < 1 || service.port() > 65535))
+                throw new IllegalArgumentException("Invalid service: " + service.name());
+        }
+        Set<String> visited = new HashSet<>();
+        for (String name : services.keySet()) visit(name, services, visited, new HashSet<>());
+        String key = root.toString();
+        tx.executeWithoutResult(status -> {
+            db.update("INSERT INTO workspace VALUES(?,?,?,?) ON CONFLICT(root) DO UPDATE SET name=excluded.name,note=excluded.note,recent=excluded.recent",
+                    key, workspace.name(), workspace.note(), System.currentTimeMillis());
+            db.update("DELETE FROM dependency WHERE root=?", key);
+            db.update("DELETE FROM service WHERE root=?", key);
+            for (Service service : workspace.services()) {
+                db.update("INSERT INTO service VALUES(?,?,?,?,?)", key, service.name(),
+                        service.directory(), service.command(), service.port());
+                for (String target : service.dependencies())
+                    db.update("INSERT INTO dependency VALUES(?,?,?)", key, service.name(), target);
+            }
+        });
+    }
+
+    private static void visit(String name, Map<String, Service> services, Set<String> visited, Set<String> stack) {
+        if (visited.contains(name)) return;
+        if (!services.containsKey(name)) throw new IllegalArgumentException("Missing dependency: " + name);
+        if (!stack.add(name)) throw new IllegalArgumentException("Dependency cycle: " + name);
+        for (String dependency : services.get(name).dependencies()) visit(dependency, services, visited, stack);
+        stack.remove(name);
+        visited.add(name);
+    }
+
+    public List<Workspace> list() {
+        return tx.execute(status -> db.query("SELECT * FROM workspace ORDER BY recent DESC, root", (row, index) -> {
+            String root = row.getString("root");
+            List<Service> services = db.query("SELECT * FROM service WHERE root=? ORDER BY rowid", (item, i) -> {
+                String name = item.getString("name");
+                return new Service(name, item.getString("directory"), item.getString("command"),
+                        item.getObject("port") == null ? null : item.getInt("port"),
+                        db.queryForList("SELECT target FROM dependency WHERE root=? AND service=? ORDER BY rowid",
+                                String.class, root, name));
+            }, root);
+            return new Workspace(root, row.getString("name"), row.getString("note"), services);
+        }));
+    }
+}
