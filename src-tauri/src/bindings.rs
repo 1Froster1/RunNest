@@ -5,6 +5,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
 
     Builder::<tauri::Wry>::new().commands(collect_commands![
         preferences::greet,
+        crate::workspace::workspace_request,
         preferences::load_preferences,
         preferences::save_preferences,
         notifications::send_native_notification,

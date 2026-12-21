@@ -19,6 +19,14 @@ import { useTranslation } from 'react-i18next'
 import { open } from '@tauri-apps/plugin-dialog'
 import { Button } from '@/components/ui/button'
 import { FolderOpen, Plus } from 'lucide-react'
+import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
+import {
+  requestWorkspace,
+  type Workspace,
+  type Service,
+} from '@/services/workspaces'
+import { DiscoveryPanel } from './DiscoveryPanel'
+import { WorkspaceEditor, Notes } from './WorkspaceEditor'
 import { toast } from 'sonner'
 
 /**
@@ -38,14 +46,31 @@ const MAIN_CONTENT_DEFAULT =
 
 export function MainWindow() {
   const { t } = useTranslation()
-  const [projects, setProjects] = useState<string[]>([])
-  const [active, setActive] = useState('')
   const [draft, setDraft] = useState('')
-  const [names, setNames] = useState<Record<string, string>>({})
+  const [imports, setImports] = useState<Service[]>([])
   const [name, setName] = useState('')
-  const select = (path: string) => {
-    setDraft('')
-    setActive(path)
+  const client = useQueryClient()
+  const key = ['workspaces']
+  const query = useQuery({
+    queryKey: key,
+    queryFn: () => requestWorkspace({ action: 'list' }),
+    retry: false,
+    staleTime: Infinity,
+  })
+  const mutation = useMutation({
+    mutationFn: requestWorkspace,
+    onSuccess: data => {
+      client.setQueryData(key, data)
+      setDraft('')
+    },
+    onError: e => toast.error(String(e)),
+  })
+  const projects = query.data ?? []
+  const current = projects[0]
+  const active = current?.root ?? ''
+  const select = (root: string) => mutation.mutate({ action: 'select', root })
+  async function save(project: Workspace) {
+    await mutation.mutateAsync({ action: 'save', project })
   }
   const projectName = (path: string) => path.split(/[\\/]/).pop() || path
   async function chooseProject() {
@@ -56,12 +81,16 @@ export function MainWindow() {
         title: t('dock.add'),
       })
       if (!path) return
-      const existing = projects.find(
-        item =>
-          item === path ||
-          (/^[A-Za-z]:/.test(path) && item.toLowerCase() === path.toLowerCase())
-      )
+      const existing = projects
+        .map(p => p.root)
+        .find(
+          item =>
+            item === path ||
+            (/^[A-Za-z]:/.test(path) &&
+              item.toLowerCase() === path.toLowerCase())
+        )
       if (existing) return select(existing)
+      setImports([])
       setDraft(path)
       setName(projectName(path))
     } catch {
@@ -91,22 +120,24 @@ export function MainWindow() {
               <h2 className="px-2 py-2 text-xs font-semibold text-muted-foreground">
                 {t('dock.projects')}
               </h2>
-              {projects.map(path => (
+              {projects.map(({ root: path, name: label }) => (
                 <Button
                   key={path}
                   title={path}
                   aria-pressed={active === path}
                   variant={active === path ? 'secondary' : 'ghost'}
                   className="justify-start"
+                  disabled={mutation.isPending}
                   onClick={() => select(path)}
                 >
                   <FolderOpen />
-                  <span className="truncate">{names[path]}</span>
+                  <span className="truncate">{label}</span>
                 </Button>
               ))}
               <Button
                 variant="ghost"
                 className="justify-start"
+                disabled={!query.isSuccess || mutation.isPending}
                 onClick={chooseProject}
               >
                 <Plus />
@@ -122,65 +153,97 @@ export function MainWindow() {
             minSize={LAYOUT.main.min}
           >
             <MainWindowContent>
-              <section className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center">
-                {draft ? (
-                  <form
-                    className="grid w-full max-w-sm gap-4 text-start"
-                    onSubmit={event => {
-                      event.preventDefault()
-                      if (!name.trim()) return
-                      setNames({ ...names, [draft]: name.trim() })
-                      setProjects([...projects, draft])
-                      select(draft)
-                    }}
-                  >
-                    <h1 className="text-xl font-semibold">
-                      {t('dock.confirm')}
-                    </h1>
-                    <p className="break-all text-xs text-muted-foreground">
-                      {draft}
-                    </p>
-                    <label>
-                      {t('dock.name')}
-                      <input
-                        className="mt-2 w-full rounded-md border bg-background p-2"
-                        value={name}
-                        maxLength={80}
-                        onChange={event => setName(event.target.value)}
-                      />
-                    </label>
-                    <div className="flex justify-end gap-2">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        onClick={() => setDraft('')}
-                      >
-                        {t('dock.cancel')}
-                      </Button>
-                      <Button disabled={!name.trim()}>
+              {current && !draft ? (
+                <WorkspaceEditor
+                  key={active}
+                  project={current}
+                  busy={mutation.isPending}
+                  save={save}
+                />
+              ) : (
+                <section className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 overflow-auto p-6 text-center">
+                  {draft ? (
+                    <form
+                      className="my-auto grid w-full max-w-xl shrink-0 gap-4 text-start"
+                      onSubmit={event => {
+                        event.preventDefault()
+                        if (!name.trim()) return
+                        mutation.mutate({
+                          action: 'save',
+                          project: {
+                            root: draft,
+                            name: name.trim(),
+                            note: '',
+                            services: imports,
+                          },
+                        })
+                      }}
+                    >
+                      <h1 className="text-xl font-semibold">
                         {t('dock.confirm')}
+                      </h1>
+                      <p className="break-all text-xs text-muted-foreground">
+                        {draft}
+                      </p>
+                      <label>
+                        {t('dock.name')}
+                        <input
+                          className="mt-2 w-full rounded-md border bg-background p-2"
+                          value={name}
+                          maxLength={80}
+                          onChange={event => setName(event.target.value)}
+                        />
+                      </label>
+                      <DiscoveryPanel
+                        key={draft}
+                        root={draft}
+                        existing={[]}
+                        onChange={setImports}
+                      />
+                      <div className="sticky bottom-0 flex justify-end gap-2 bg-background py-2">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          onClick={() => setDraft('')}
+                        >
+                          {t('dock.cancel')}
+                        </Button>
+                        <Button disabled={!name.trim() || mutation.isPending}>
+                          {t('dock.confirm')}
+                        </Button>
+                      </div>
+                    </form>
+                  ) : (
+                    <>
+                      <FolderOpen className="size-10 text-muted-foreground" />
+                      <h1 className="max-w-full truncate text-2xl font-semibold">
+                        {t('app.name')}
+                      </h1>
+                      <p className="text-sm text-muted-foreground">
+                        {t(
+                          query.isError
+                            ? 'dock.offline'
+                            : query.isPending
+                              ? 'dock.loading'
+                              : 'dock.intro'
+                        )}
+                      </p>
+                      <Button
+                        disabled={!query.isSuccess || mutation.isPending}
+                        onClick={chooseProject}
+                      >
+                        <Plus />
+                        {t('dock.add')}
                       </Button>
-                    </div>
-                  </form>
-                ) : (
-                  <>
-                    <FolderOpen className="size-10 text-muted-foreground" />
-                    <h1 className="max-w-full truncate text-2xl font-semibold">
-                      {active ? names[active] : t('app.name')}
-                    </h1>
-                    <p className="text-sm text-muted-foreground">
-                      {t(active ? 'dock.empty' : 'dock.intro')}
-                    </p>
-                    <Button onClick={chooseProject}>
-                      <Plus />
-                      {t('dock.add')}
-                    </Button>
-                    <small className="text-muted-foreground">
-                      {t('dock.session')}
-                    </small>
-                  </>
-                )}
-              </section>
+                      {query.isError && (
+                        <Button onClick={() => query.refetch()}>
+                          {t('dock.retry')}
+                        </Button>
+                      )}
+                    </>
+                  )}
+                </section>
+              )}
             </MainWindowContent>
           </ResizablePanel>
 
@@ -197,6 +260,14 @@ export function MainWindow() {
                 {t('dock.path')}
               </h2>
               <p className="break-all font-mono text-xs">{active}</p>
+              {current && !draft && (
+                <Notes
+                  key={active}
+                  project={current}
+                  save={save}
+                  busy={mutation.isPending}
+                />
+              )}
             </RightSideBar>
           </ResizablePanel>
         </ResizablePanelGroup>

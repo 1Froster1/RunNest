@@ -12,7 +12,14 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class WorkspaceStore {
     public record Service(String name, String directory, String command, Integer port,
-                          List<String> dependencies) {}
+                          List<String> dependencies, Map<String,String> environment) {
+        public Service {
+            environment = environment == null ? Map.of() : Map.copyOf(environment);
+        }
+        public Service(String name, String directory, String command, Integer port, List<String> dependencies) {
+            this(name, directory, command, port, dependencies, Map.of());
+        }
+    }
     public record Workspace(String root, String name, String note, List<Service> services) {}
 
     private final JdbcTemplate db;
@@ -21,6 +28,8 @@ public class WorkspaceStore {
     public WorkspaceStore(DataSource source) {
         db = new JdbcTemplate(source);
         tx = new TransactionTemplate(new DataSourceTransactionManager(source));
+        db.execute("CREATE TABLE IF NOT EXISTS run_history(id INTEGER PRIMARY KEY, root TEXT, service TEXT, pid INTEGER, started INTEGER, finished INTEGER, state TEXT, exit_code INTEGER)");
+        db.execute("CREATE TABLE IF NOT EXISTS environment(root TEXT, service TEXT, key TEXT, value TEXT, PRIMARY KEY(root,service,key))");
         db.execute("CREATE TABLE IF NOT EXISTS workspace(root TEXT PRIMARY KEY, name TEXT NOT NULL, note TEXT NOT NULL, recent INTEGER)");
         db.execute("CREATE TABLE IF NOT EXISTS service(root TEXT, name TEXT, directory TEXT, command TEXT, port INTEGER, PRIMARY KEY(root,name))");
         db.execute("CREATE TABLE IF NOT EXISTS dependency(root TEXT, service TEXT, target TEXT, PRIMARY KEY(root,service,target))");
@@ -33,6 +42,8 @@ public class WorkspaceStore {
         Map<String, Service> services = new HashMap<>();
         for (Service service : workspace.services()) {
             Path directory = Path.of(service.directory());
+            for (String key : service.environment().keySet())
+                if (!key.matches("[A-Za-z_][A-Za-z_0-9]*")) throw new IllegalArgumentException("Invalid variable: " + key);
             if (service.name().isBlank() || service.command().isBlank()
                     || services.put(service.name(), service) != null
                     || directory.isAbsolute() || !Files.isDirectory(root.resolve(directory))
@@ -47,12 +58,15 @@ public class WorkspaceStore {
             db.update("INSERT INTO workspace VALUES(?,?,?,?) ON CONFLICT(root) DO UPDATE SET name=excluded.name,note=excluded.note,recent=excluded.recent",
                     key, workspace.name(), workspace.note(), System.currentTimeMillis());
             db.update("DELETE FROM dependency WHERE root=?", key);
+            db.update("DELETE FROM environment WHERE root=?", key);
             db.update("DELETE FROM service WHERE root=?", key);
             for (Service service : workspace.services()) {
                 db.update("INSERT INTO service VALUES(?,?,?,?,?)", key, service.name(),
                         service.directory(), service.command(), service.port());
                 for (String target : service.dependencies())
                     db.update("INSERT INTO dependency VALUES(?,?,?)", key, service.name(), target);
+                service.environment().forEach((variable, value) ->
+                    db.update("INSERT INTO environment VALUES(?,?,?,?)", key, service.name(), variable, value));
             }
         });
     }
@@ -66,15 +80,27 @@ public class WorkspaceStore {
         visited.add(name);
     }
 
+    public void recordRun(String root, String service, long pid, long started, String state, Integer exit) {
+        db.update("INSERT INTO run_history(root,service,pid,started,finished,state,exit_code) VALUES(?,?,?,?,?,?,?)",
+            root,service,pid,started,System.currentTimeMillis(),state,exit);
+    }
+
+    public void select(String root) {
+        db.update("UPDATE workspace SET recent=? WHERE root=?", System.currentTimeMillis(), root);
+    }
+
     public List<Workspace> list() {
         return tx.execute(status -> db.query("SELECT * FROM workspace ORDER BY recent DESC, root", (row, index) -> {
             String root = row.getString("root");
             List<Service> services = db.query("SELECT * FROM service WHERE root=? ORDER BY rowid", (item, i) -> {
                 String name = item.getString("name");
+                Map<String,String> variables = new TreeMap<>();
+                db.query("SELECT key,value FROM environment WHERE root=? AND service=?",
+                    entry -> { variables.put(entry.getString(1), entry.getString(2)); }, root, name);
                 return new Service(name, item.getString("directory"), item.getString("command"),
                         item.getObject("port") == null ? null : item.getInt("port"),
                         db.queryForList("SELECT target FROM dependency WHERE root=? AND service=? ORDER BY rowid",
-                                String.class, root, name));
+                                String.class, root, name), variables);
             }, root);
             return new Workspace(root, row.getString("name"), row.getString("note"), services);
         }));

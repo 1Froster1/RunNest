@@ -8,6 +8,7 @@ mod bindings;
 mod commands;
 mod types;
 mod utils;
+mod workspace;
 
 use tauri::{Manager, RunEvent, WindowEvent};
 
@@ -95,6 +96,7 @@ pub fn run() {
     }
 
     app_builder
+        .manage(workspace::Core::default())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_persisted_scope::init())
         .plugin(tauri_plugin_dialog::init())
@@ -196,6 +198,7 @@ pub fn run() {
             // RunEvent::Exit fires reliably before the process exits, unlike ExitRequested
             // which doesn't fire for Cmd+Q on macOS (tauri-apps/tauri#9198).
             RunEvent::Exit => {
+                app_handle.state::<workspace::Core>().shutdown();
                 log::info!("Application exiting — performing cleanup");
 
                 // Hide the quick-pane panel to prevent crashes during teardown
