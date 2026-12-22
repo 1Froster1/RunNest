@@ -106,7 +106,10 @@ export function LogPanel({
       {gap && <p className="px-3 text-xs text-amber-600">{t('run.gap')}</p>}
       <div
         ref={ref}
-        className="h-64 overflow-auto bg-slate-950 p-3 font-mono text-xs leading-5 text-slate-200"
+        className="log-output h-64 overflow-auto bg-slate-950 p-3 font-mono text-xs leading-5 text-slate-200"
+        onMouseDown={e => {
+          if (e.button === 0) setFollow(false)
+        }}
         onWheel={e => {
           if (e.deltaY < 0) setFollow(false)
         }}

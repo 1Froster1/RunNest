@@ -53,6 +53,14 @@
     cursor: text !important;
   }
 
+  /* Logs are read-only, but must remain selectable like terminal output. */
+  .log-output,
+  .log-output * {
+    user-select: text;
+    -webkit-user-select: text;
+    cursor: text;
+  }
+
   /* Utility class for when pointer cursor is explicitly needed */
   .cursor-pointer {
     cursor: pointer !important;
