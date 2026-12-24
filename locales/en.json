@@ -53,7 +53,7 @@
   "dock.edit": "Edit",
   "dock.delete": "Delete",
   "dock.confirmDelete": "Confirm deletion",
-  "dock.offline": "Core unavailable. Check Java and restart from Tauri.",
+  "dock.offline": "Core failed to start. Review the error details below and retry.",
   "dock.loading": "Loading projects…",
   "dock.retry": "Retry",
   "dock.confirm": "Add project",

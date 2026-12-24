@@ -1,7 +1,8 @@
 use std::{
+    collections::VecDeque,
     io::{BufRead, BufReader, Write},
     process::{Child, Command, Stdio},
-    sync::{mpsc, Mutex},
+    sync::{mpsc, Arc, Mutex},
     time::Duration,
 };
 use tauri::{AppHandle, Manager};
@@ -12,6 +13,7 @@ pub struct Core(Mutex<Option<Session>>);
 struct Session {
     child: Child,
     replies: mpsc::Receiver<String>,
+    errors: Arc<Mutex<VecDeque<String>>>,
 }
 
 impl Drop for Session {
@@ -44,20 +46,54 @@ impl Session {
     }
 
     fn launch(jar: std::path::PathBuf, folder: std::path::PathBuf) -> Result<Self, String> {
-        let mut command = Command::new("java");
+        // Java's JAR launcher rejects Windows verbatim paths returned by Tauri.
+        let jar = dunce::simplified(&jar).to_path_buf();
+        let folder = dunce::simplified(&folder).to_path_buf();
+        if !jar.is_file() {
+            return Err(format!("Core JAR not found: {}", jar.display()));
+        }
+        let java = if cfg!(debug_assertions) {
+            std::path::PathBuf::from("java")
+        } else {
+            jar.parent()
+                .ok_or("Invalid Core JAR path")?
+                .join("runtime")
+                .join("bin")
+                .join("java.exe")
+        };
+
+        let mut command = Command::new(&java);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
             command.creation_flags(0x08000000);
         }
         let mut child = command
+            .arg("-Dfile.encoding=UTF-8")
+            .arg("-Dstdout.encoding=UTF-8")
+            .arg("-Dstderr.encoding=UTF-8")
             .arg("-jar")
             .arg(jar)
             .arg(folder)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("Cannot start Core with {}: {e}", java.display()))?;
+        let errors = Arc::new(Mutex::new(VecDeque::new()));
+        let captured = Arc::clone(&errors);
+        let stderr = child.stderr.take().ok_or("Missing Core error output")?;
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                log::error!("Core: {line}");
+                if let Ok(mut lines) = captured.lock() {
+                    lines.push_back(line.chars().take(1000).collect::<String>());
+                    while lines.len() > 8 {
+                        lines.pop_front();
+                    }
+                }
+            }
+        });
         let reader = BufReader::new(child.stdout.take().ok_or("Missing output")?);
         let (tx, replies) = mpsc::channel();
         std::thread::spawn(move || {
@@ -67,7 +103,11 @@ impl Session {
                 }
             }
         });
-        Ok(Self { child, replies })
+        Ok(Self {
+            child,
+            replies,
+            errors,
+        })
     }
 
     fn request(&mut self, payload: &str) -> Result<String, String> {
@@ -77,7 +117,15 @@ impl Session {
             .map_err(|e| e.to_string())?;
         self.replies
             .recv_timeout(Duration::from_secs(25))
-            .map_err(|e| e.to_string())
+            .map_err(|error| {
+                let status = self.child.try_wait();
+                let details = self
+                    .errors
+                    .lock()
+                    .map(|lines| lines.iter().cloned().collect::<Vec<_>>().join("\n"))
+                    .unwrap_or_default();
+                format!("Core request failed: {error}; process: {status:?}\n{details}")
+            })
     }
 }
 

@@ -49,7 +49,7 @@ export function MainWindow() {
   const [draft, setDraft] = useState('')
   const [imports, setImports] = useState<Service[]>([])
   const [name, setName] = useState('')
-  const client = useQueryClient()//获取 React Query 的客户端对象，用来操作缓存数据。
+  const client = useQueryClient() //获取 React Query 的客户端对象，用来操作缓存数据。
   const key = ['workspaces']
   const query = useQuery({
     queryKey: key,
@@ -67,7 +67,7 @@ export function MainWindow() {
   })
   const projects = query.data ?? [] //有值就用，没值才使用默认值
   const current = projects[0]
-  const active = current?.root ?? ''//这里的 ?. 是可选链，current存在就用current root存在就用root。如果 current 不存在，不会报错，而是返回 undefined。
+  const active = current?.root ?? '' //这里的 ?. 是可选链，current存在就用current root存在就用root。如果 current 不存在，不会报错，而是返回 undefined。
   const select = (root: string) => mutation.mutate({ action: 'select', root })
   async function save(project: Workspace) {
     await mutation.mutateAsync({ action: 'save', project })
@@ -240,9 +240,17 @@ export function MainWindow() {
                         {t('dock.add')}
                       </Button>
                       {query.isError && (
-                        <Button onClick={() => query.refetch()}>
-                          {t('dock.retry')}
-                        </Button>
+                        <>
+                          <pre
+                            role="alert"
+                            className="max-h-40 max-w-full overflow-auto whitespace-pre-wrap break-all text-start text-xs text-destructive"
+                          >
+                            {String(query.error)}
+                          </pre>
+                          <Button onClick={() => query.refetch()}>
+                            {t('dock.retry')}
+                          </Button>
+                        </>
                       )}
                     </>
                   )}

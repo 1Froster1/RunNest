@@ -34,6 +34,7 @@ tauri-plugin-os = "2"
 tauri-plugin-global-shortcut = "2"
 log = "0.4"
 regex = "1"
+dunce = "1"
 
 # Type-safe Tauri command bindings
 specta = { version = "=2.0.0-rc.22", features = ["derive", "serde_json"] }
@@ -52,7 +53,7 @@ tauri-nspanel = { git = "https://github.com/ahkohd/tauri-nspanel", branch = "v2.
 # Optimize for smaller binary size in release builds
 [profile.release]
 codegen-units = 1        # Better LLVM optimization (slower build, smaller binary)
-lto = true               # Link-time optimizations
+lto = "off"              # Avoid LLVM bitcode failures in the Windows release build
 opt-level = "s"          # Optimize for size over speed
 panic = "abort"          # Don't include panic unwinding code
 strip = true             # Remove debug symbols

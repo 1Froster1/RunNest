@@ -173,6 +173,8 @@ All updates are cryptographically signed:
 
 ## Troubleshooting
 
+Windows release builds bundle `runnest.jar` and `runtime/` through `bundle.resources`. Core uses the bundled `runtime/bin/java.exe`, so users do not need a system Java installation. Before passing the JAR and data directory to Java, simplify Tauri's Windows verbatim paths with `dunce::simplified`: the Java 17 JAR launcher cannot open the `\\?\` form. Core startup failures include bounded stderr diagnostics, and the workspace error screen displays the actual error.
+
 | Issue                    | Solution                                              |
 | ------------------------ | ----------------------------------------------------- |
 | Workflow doesn't trigger | Ensure tag starts with `v` and is pushed              |

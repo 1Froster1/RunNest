@@ -36,9 +36,13 @@
     "macOSPrivateApi": true
   },
   "bundle": {
-    "createUpdaterArtifacts": true,
     "active": true,
-    "targets": "all",
+    "targets": [ "nsis" ],
+    "createUpdaterArtifacts": false,
+    "resources": {
+      "../core/target/runnest.jar": "runnest.jar",
+      "resources/runtime/": "runtime/"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -46,11 +50,11 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "publisher": "Your Name",
+    "publisher": "明晨",
     "category": "DeveloperTool",
-    "shortDescription": "A Tauri React template application",
-    "longDescription": "A modern Tauri React template with comprehensive boilerplate code, TypeScript, Tailwind CSS, and shadcn/ui components.",
-    "copyright": "Copyright © 2025 Your Name. All rights reserved.",
+    "shortDescription": "本地开发服务管理工具",
+    "longDescription": "管理本地项目、服务进程、环境检查和运行日志。",
+    "copyright": "Copyright © 2026 明晨. All rights reserved.",
     "macOS": {
       "frameworks": [],
       "minimumSystemVersion": "10.15",

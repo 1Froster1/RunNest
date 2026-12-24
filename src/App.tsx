@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
-import { check } from '@tauri-apps/plugin-updater'
-import { relaunch } from '@tauri-apps/plugin-process'
+//import { check } from '@tauri-apps/plugin-updater'
+//import { relaunch } from '@tauri-apps/plugin-process'
 import { initializeCommandSystem } from './lib/commands'
 import { buildAppMenu, setupMenuLanguageListener } from './lib/menu'
 import { initializeLanguage } from './i18n/language-init'
@@ -56,6 +56,7 @@ function App() {
     })
 
     // Auto-updater logic - check for updates 5 seconds after app loads
+    /*
     const checkForUpdates = async () => {
       try {
         const update = await check()
@@ -105,10 +106,12 @@ function App() {
         // Silent fail for update checks - don't bother user with network issues
       }
     }
+    */
 
     // Check for updates 5 seconds after app loads
-    const updateTimer = setTimeout(checkForUpdates, 5000)
-    return () => clearTimeout(updateTimer)
+    //const updateTimer = setTimeout(checkForUpdates, 5000)
+    //return () => clearTimeout(updateTimer)
+    return
   }, [])
 
   return (
