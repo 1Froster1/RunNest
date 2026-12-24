@@ -25,3 +25,52 @@ jscpd-report
 *.njsproj
 *.sln
 *.sw?
+
+# Local notes and private documents (keep public docs tracked)
+/文档笔记/
+/docs/private/
+/docs/local/
+/.local/
+
+# Environment files and secrets; sanitized templates may be shared
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.*.example
+!.env.*.sample
+secrets/
+.secrets/
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa
+id_ed25519
+
+# Dependencies, generated artifacts and bundled runtime
+/src-tauri/resources/runtime/
+/src-tauri/target/
+/core/target/
+/coverage/
+/build/
+*.tsbuildinfo
+
+# Local application databases and diagnostics
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.hprof
+hs_err_pid*
+replay_pid*
+
+# Distribute generated installers through Releases, not Git
+*-setup*.exe
+*-setup*.exe.sha256
+*.msi
+*.msi.sha256
