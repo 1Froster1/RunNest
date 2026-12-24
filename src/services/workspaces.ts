@@ -8,11 +8,32 @@ export interface Service {
   dependencies: string[]
   environment: Record<string, string>
 }
+export interface EnvironmentCheck {
+  id: string
+  name: string
+  service: string
+  type: 'file' | 'directory' | 'command'
+  target: string
+  blocking: boolean
+  tasks: string[]
+}
+export interface PreparationTask {
+  id: string
+  name: string
+  command: string
+  directory: string
+  environment: Record<string, string>
+  timeout: number
+  successCode: number
+  checks: string[]
+}
 export interface Workspace {
   root: string
   name: string
   note: string
   services: Service[]
+  checks?: EnvironmentCheck[]
+  tasks?: PreparationTask[]
 }
 export type Request =
   | { action: 'list' }

@@ -40,11 +40,20 @@ public class RunNest {
                             output.println(json.writeValueAsString(events.endpoint()));
                             continue;
                         }
-                        case "start", "stop", "restart" -> {
+                        case "start", "stop", "restart", "inspect", "prepare", "cancel-prepare" -> {
                             String root = request.required("root").asText();
                             var workspace = store.list().stream().filter(w -> w.root().equals(root))
                                 .findFirst().orElseThrow(() -> new IllegalArgumentException("Unknown workspace"));
-                            supervisor.control(workspace,request.get("action").asText(),request.path("name").asText());
+                            String action = request.get("action").asText();
+                            if (action.equals("inspect")) {
+                                output.println(json.writeValueAsString(Map.of("checks", supervisor.inspect(workspace))));
+                                continue;
+                            }
+                            if (action.equals("prepare") || action.equals("cancel-prepare")) {
+                                if (action.equals("prepare") && !request.path("confirmed").asBoolean(false))
+                                    throw new IllegalArgumentException("Confirm the preparation command before execution");
+                                supervisor.prepare(workspace, request.required("name").asText(), action.equals("cancel-prepare"));
+                            } else supervisor.control(workspace,action,request.path("name").asText());
                             output.println("{}");
                             continue;
                         }

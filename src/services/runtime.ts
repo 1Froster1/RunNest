@@ -1,6 +1,16 @@
 import { commands, unwrapResult } from '@/lib/tauri-bindings'
 
-export type Action = 'start' | 'restart' | 'stop'
+export type Action =
+  | 'start'
+  | 'restart'
+  | 'stop'
+  | 'inspect'
+  | 'prepare'
+  | 'cancel-prepare'
+export interface CheckResult {
+  state: 'passed' | 'failed' | 'unknown'
+  reason: string
+}
 export interface Entry {
   id: number
   time: number
@@ -19,6 +29,7 @@ export interface Frame {
   logs: Entry[]
   gap: boolean
   cursor: number
+  checks?: Record<string, CheckResult>
 }
 
 async function request(payload: object) {
@@ -30,7 +41,7 @@ async function request(payload: object) {
 }
 
 export async function control(root: string, action: Action, name: string) {
-  await request({ root, action, name })
+  await request({ root, action, name, confirmed: action === 'prepare' })
 }
 
 export async function stream(

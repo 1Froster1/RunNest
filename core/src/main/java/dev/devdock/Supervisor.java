@@ -11,7 +11,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 final class Supervisor implements AutoCloseable {
     record Entry(long id, long time, String service, String stream, String text) {}
     record Status(String state, Long pid, Integer exit, String reason) {}
-    record Frame(Map<String,Status> states, List<Entry> logs, boolean gap, long cursor) {}
+    record Frame(Map<String,Status> states, List<Entry> logs, boolean gap, long cursor, Map<String,Preparation.Result> checks) {}
     private static final boolean WINDOWS = File.separatorChar == '\\';
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
     private final ExecutorService readers = Executors.newCachedThreadPool();
@@ -29,6 +29,8 @@ final class Supervisor implements AutoCloseable {
         Process process;
         long deadline;
         long started, pid;
+        Task task;
+        Workspace workspace;
         final Set<ProcessHandle> children = new HashSet<>();
         boolean active() { return process != null || state.equals("waiting"); }
     }
@@ -36,6 +38,7 @@ final class Supervisor implements AutoCloseable {
     private final class Group {
         final String root;
         Group(String root) { this.root = root; }
+        Workspace configuration;
 
         void record(String name, Job job) {
             if (job.pid == 0) return;
@@ -49,6 +52,7 @@ final class Supervisor implements AutoCloseable {
         final Map<String,Job> jobs = new LinkedHashMap<>();
         final Map<String,Service> services = new LinkedHashMap<>();
         final Deque<Entry> logs = new ArrayDeque<>();
+        Map<String,Preparation.Result> checks = new LinkedHashMap<>();
         long sequence;
         int characters;
 
@@ -85,6 +89,7 @@ final class Supervisor implements AutoCloseable {
                 job.state = "stopped";
                 record(name,job);
                 log(name, "system", "Stopped");
+                recheck(this, job);
             }
         }
     }
@@ -92,40 +97,93 @@ final class Supervisor implements AutoCloseable {
     synchronized void checkEdit(Workspace workspace) {
         Group group = groups.get(workspace.root());
         if (group == null) return;
-        Map<String,Service> next = new HashMap<>();
-        workspace.services().forEach(s -> next.put(s.name(),s));
-        if (!group.services.equals(next)) {
+        if (group.configuration != null && (!group.configuration.checks().equals(workspace.checks())
+                || !group.configuration.tasks().equals(workspace.tasks()))) {
+            if (group.jobs.values().stream().anyMatch(Job::active))
+                throw new IllegalArgumentException("Stop services and tasks before editing preparation configuration");
+            group.checks.clear();
+        }
+        if (group.configuration != null && !group.configuration.services().equals(workspace.services())) {
             if (group.jobs.values().stream().anyMatch(Job::active))
                 throw new IllegalArgumentException("Stop services before editing configuration");
             group.services.clear();
             group.jobs.clear();
+            group.checks.clear();
         }
     }
 
     synchronized void control(Workspace workspace, String action, String name) {
         Group group = groups.computeIfAbsent(workspace.root(), Group::new);
+        group.configuration = workspace;
         Map<String,Service> all = new LinkedHashMap<>();
         workspace.services().forEach(s -> all.put(s.name(),s));
         if (!name.isEmpty() && !all.containsKey(name)) throw new IllegalArgumentException("Unknown service");
+        if (!action.equals("stop")) {
+            if (group.jobs.values().stream().anyMatch(j -> j.task != null && j.active()))
+                throw new IllegalArgumentException("Wait for preparation tasks to finish");
+            Set<String> targets = new LinkedHashSet<>();
+            if (name.isEmpty()) targets.addAll(all.keySet());
+            else collectDependencies(name, all, targets);
+            group.checks = Preparation.inspect(workspace);
+            var blocked = new ArrayList<String>();
+            for (Check check : workspace.checks()) {
+                if (!targets.contains(check.service()) || group.checks.get(check.id()).state().equals("passed")) continue;
+                group.log(check.service(), "system", (check.blocking() ? "Blocked: " : "Warning: ") + check.name() + " — " + group.checks.get(check.id()).reason());
+                if (check.blocking()) blocked.add(check.name());
+            }
+            if (!blocked.isEmpty()) throw new IllegalArgumentException("Environment checks failed: " + String.join(", ", blocked));
+        }
         for (Service service : all.values()) group.order(service,all);
         if (!action.equals("start")) group.stop(name);
         if (!action.equals("stop")) {
-            if (name.isEmpty()) group.services.keySet().forEach(group::queue);
+            if (name.isEmpty()) all.keySet().forEach(group::queue);
             else group.queue(name);
         }
     }
 
     synchronized Frame frame(String root, long after) {
         Group group = groups.get(root);
-        if (group == null) return new Frame(Map.of(),List.of(),after != 0,0);
+        if (group == null) return new Frame(Map.of(),List.of(),after != 0,0,Map.of());
         var states = new LinkedHashMap<String,Status>();
         group.jobs.forEach((key,j) -> states.put(key,new Status(j.state,
                 j.process == null ? null : j.process.pid(),j.exit,j.reason)));
         synchronized (group) {
             boolean gap = after > group.sequence || (!group.logs.isEmpty() && after < group.logs.getFirst().id()-1);
             var entries = group.logs.stream().filter(e -> gap || e.id()>after).limit(300).toList();
-            return new Frame(states,entries,gap,entries.isEmpty()?group.sequence:entries.get(entries.size()-1).id());
+            return new Frame(states,entries,gap,entries.isEmpty()?group.sequence:entries.get(entries.size()-1).id(), Map.copyOf(group.checks));
         }
+    }
+
+    private static void collectDependencies(String name, Map<String,Service> services, Set<String> targets) {
+        if (!targets.add(name)) return;
+        for (String dependency : services.get(name).dependencies()) collectDependencies(dependency, services, targets);
+    }
+
+    synchronized Map<String,Preparation.Result> inspect(Workspace workspace) {
+        var group = groups.computeIfAbsent(workspace.root(), Group::new);
+        group.configuration = workspace;
+        group.checks = Preparation.inspect(workspace);
+        return Map.copyOf(group.checks);
+    }
+
+    synchronized void prepare(Workspace workspace, String id, boolean cancel) {
+        Task task = workspace.tasks().stream().filter(t -> t.id().equals(id)).findFirst()
+            .orElseThrow(() -> new IllegalArgumentException("Unknown preparation task"));
+        Group group = groups.computeIfAbsent(workspace.root(), Group::new);
+        group.configuration = workspace;
+        String key = "@task/" + id;
+        if (cancel) { group.stop(key); return; }
+        Job existing = group.jobs.get(key);
+        if (existing != null && existing.active()) return;
+        if (group.jobs.values().stream().anyMatch(Job::active))
+            throw new IllegalArgumentException("Stop running services and tasks before preparation");
+        group.services.put(key, new Service(key, task.directory(), task.command(), null, List.of(), task.environment()));
+        Job job = new Job();
+        job.task = task;
+        job.workspace = workspace;
+        job.state = "waiting";
+        group.jobs.put(key, job);
+        group.log(key, "system", task.name() + " · " + task.directory() + " · " + task.command());
     }
 
     private synchronized void tick() {
@@ -141,6 +199,7 @@ final class Supervisor implements AutoCloseable {
                     job.reason = stopError.getMessage();
                 }
                 g.record(name,job);
+                recheck(g,job);
             }
         }));
     }
@@ -180,7 +239,7 @@ final class Supervisor implements AutoCloseable {
             job.started = System.currentTimeMillis();
             job.pid = job.process.pid();
             job.process.getOutputStream().close();
-            job.deadline = System.nanoTime()+TimeUnit.SECONDS.toNanos(60);
+            job.deadline = System.nanoTime()+TimeUnit.SECONDS.toNanos(job.task == null ? 60 : job.task.timeout());
             job.state = "starting";
             g.log(name,"system","Started PID " + job.process.pid());
             drain(g,name,"stdout",job.process.getInputStream());
@@ -190,11 +249,12 @@ final class Supervisor implements AutoCloseable {
         if (p == null || job.state.equals("failed")) return;
         if (!p.isAlive()) {
             job.exit = p.exitValue();
-            if (job.exit == 0 && service.port()==null) {
+            if (job.exit == (job.task == null ? 0 : job.task.successCode()) && service.port()==null) {
                 terminate(job);
                 job.state="completed";
                 g.record(name,job);
-                g.log(name,"system","Completed (exit 0)");
+                g.log(name,"system","Completed (exit " + job.exit + ")");
+                recheck(g, job);
                 return;
             }
             fail(g,name,job,"Exited with code " + job.exit);
@@ -202,6 +262,10 @@ final class Supervisor implements AutoCloseable {
         }
         job.children.removeIf(h -> !h.isAlive());
         p.descendants().forEach(job.children::add);
+        if (job.task != null && System.nanoTime() > job.deadline) {
+            fail(g,name,job,"Preparation task timed out");
+            return;
+        }
         if (!job.state.equals("starting")) return;
         if (service.port()==null || listening(service.port())) {
             job.state = "running";
@@ -222,6 +286,16 @@ final class Supervisor implements AutoCloseable {
         group.record(name,job);
         job.reason = reason;
         group.log(name,"system",reason);
+        recheck(group,job);
+    }
+
+    private static void recheck(Group group, Job job) {
+        if (job.task == null) return;
+        Set<String> ids = new HashSet<>(job.task.checks());
+        job.workspace.checks().stream().filter(c -> c.tasks().contains(job.task.id())).forEach(c -> ids.add(c.id()));
+        Preparation.inspect(job.workspace).forEach((id, result) -> {
+            if (ids.contains(id)) group.checks.put(id, result);
+        });
     }
 
     private static void terminate(Job job) {

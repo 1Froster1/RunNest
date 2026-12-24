@@ -7,10 +7,12 @@ import {
   type Action,
   type Entry,
   type Status,
+  type CheckResult,
 } from '@/services/runtime'
 
 export function useRuntime(root: string) {
   const { t } = useTranslation()
+  const [checks, setChecks] = useState<Record<string, CheckResult>>({})
   const [states, setStates] = useState<Record<string, Status>>({})
   const [logs, setLogs] = useState<Entry[]>([])
   const [gap, setGap] = useState(false)
@@ -33,6 +35,7 @@ export function useRuntime(root: string) {
           }
           previous = frame.states
           setStates(frame.states)
+          setChecks(frame.checks ?? {})
           if (frame.gap) setGap(true)
           if (frame.logs.length)
             setLogs(old => [...old, ...frame.logs].slice(-2000))
@@ -63,6 +66,7 @@ export function useRuntime(root: string) {
   }
   return {
     states,
+    checks,
     logs,
     gap,
     connected,

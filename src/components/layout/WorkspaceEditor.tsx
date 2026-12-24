@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { LogPanel, ServiceActions } from './RuntimePanel'
+import { PreparationPanel } from './PreparationPanel'
 import { useRuntime } from '@/hooks/use-runtime'
 import { DiscoveryPanel, Interpreter } from './DiscoveryPanel'
 import { pythonParts } from '@/services/discovery'
@@ -53,9 +54,28 @@ export function WorkspaceEditor({ project, save, busy }: Props) {
     Object.values(runtime.states).some(
       status => status.pid || status.state === 'waiting'
     )
-  async function commit(next: Service[]) {
+  async function commit(next: Service[], renamed?: string) {
     try {
-      await save({ ...project, services: next })
+      const checks = (project.checks ?? [])
+        .map(check => ({
+          ...check,
+          service:
+            editing?.name && check.service === editing.name
+              ? (renamed ?? check.service)
+              : check.service,
+        }))
+        .filter(check => next.some(service => service.name === check.service))
+      await save({
+        ...project,
+        services: next,
+        checks,
+        tasks: project.tasks?.map(task => ({
+          ...task,
+          checks: task.checks.filter(id =>
+            checks.some(check => check.id === id)
+          ),
+        })),
+      })
       setScan(false)
       setEditing(null)
       setRemove('')
@@ -173,7 +193,7 @@ export function WorkspaceEditor({ project, save, busy }: Props) {
                   }
             )
             if (!editing.name) updated.push(next)
-            void commit(updated)
+            void commit(updated, name)
           }}
         >
           {(['name', 'command', 'directory', 'port'] as const).map(key => (
@@ -275,6 +295,12 @@ export function WorkspaceEditor({ project, save, busy }: Props) {
               )}
             </div>
           )}
+          <PreparationPanel
+            project={project}
+            save={save}
+            locked={locked}
+            runtime={runtime}
+          />
           {services.map(service => (
             <article
               className="flex items-center gap-2 border-b py-4"
@@ -323,8 +349,20 @@ export function WorkspaceEditor({ project, save, busy }: Props) {
               </Button>
             </article>
           ))}
-          {!!services.length && (
-            <LogPanel runtime={runtime} names={services.map(s => s.name)} />
+          {(!!services.length || !!project.tasks?.length) && (
+            <LogPanel
+              runtime={runtime}
+              labels={Object.fromEntries(
+                (project.tasks ?? []).map(task => [
+                  '@task/' + task.id,
+                  task.name,
+                ])
+              )}
+              names={[
+                ...services.map(s => s.name),
+                ...(project.tasks ?? []).map(task => '@task/' + task.id),
+              ]}
+            />
           )}
         </>
       )}

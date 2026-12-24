@@ -20,7 +20,25 @@ public class WorkspaceStore {
             this(name, directory, command, port, dependencies, Map.of());
         }
     }
-    public record Workspace(String root, String name, String note, List<Service> services) {}
+    public record Check(String id, String name, String service, String type, String target, boolean blocking, List<String> tasks) {
+        public Check { tasks = tasks == null ? List.of() : List.copyOf(tasks); }
+    }
+    public record Task(String id, String name, String command, String directory, Map<String,String> environment,
+                       int timeout, int successCode, List<String> checks) {
+        public Task {
+            environment = environment == null ? Map.of() : Map.copyOf(environment);
+            checks = checks == null ? List.of() : List.copyOf(checks);
+        }
+    }
+    public record Workspace(String root, String name, String note, List<Service> services, List<Check> checks, List<Task> tasks) {
+        public Workspace {
+            checks = checks == null ? List.of() : List.copyOf(checks);
+            tasks = tasks == null ? List.of() : List.copyOf(tasks);
+        }
+        public Workspace(String root, String name, String note, List<Service> services) {
+            this(root, name, note, services, List.of(), List.of());
+        }
+    }
 
     private final JdbcTemplate db;
     private final TransactionTemplate tx;
@@ -28,6 +46,7 @@ public class WorkspaceStore {
     public WorkspaceStore(DataSource source) {
         db = new JdbcTemplate(source);
         tx = new TransactionTemplate(new DataSourceTransactionManager(source));
+        db.execute("CREATE TABLE IF NOT EXISTS preparation(root TEXT PRIMARY KEY, config TEXT NOT NULL)");
         db.execute("CREATE TABLE IF NOT EXISTS run_history(id INTEGER PRIMARY KEY, root TEXT, service TEXT, pid INTEGER, started INTEGER, finished INTEGER, state TEXT, exit_code INTEGER)");
         db.execute("CREATE TABLE IF NOT EXISTS environment(root TEXT, service TEXT, key TEXT, value TEXT, PRIMARY KEY(root,service,key))");
         db.execute("CREATE TABLE IF NOT EXISTS workspace(root TEXT PRIMARY KEY, name TEXT NOT NULL, note TEXT NOT NULL, recent INTEGER)");
@@ -44,19 +63,22 @@ public class WorkspaceStore {
             Path directory = Path.of(service.directory());
             for (String key : service.environment().keySet())
                 if (!key.matches("[A-Za-z_][A-Za-z_0-9]*")) throw new IllegalArgumentException("Invalid variable: " + key);
-            if (service.name().isBlank() || service.command().isBlank()
+            if (service.name().isBlank() || service.name().startsWith("@task/") || service.command().isBlank()
                     || services.put(service.name(), service) != null
                     || directory.isAbsolute() || !Files.isDirectory(root.resolve(directory))
                     || !root.resolve(directory).toRealPath().startsWith(root)
                     || service.port() != null && (service.port() < 1 || service.port() > 65535))
                 throw new IllegalArgumentException("Invalid service: " + service.name());
         }
+        Preparation.validate(workspace);
+        String config = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(workspace);
         Set<String> visited = new HashSet<>();
         for (String name : services.keySet()) visit(name, services, visited, new HashSet<>());
         String key = root.toString();
         tx.executeWithoutResult(status -> {
             db.update("INSERT INTO workspace VALUES(?,?,?,?) ON CONFLICT(root) DO UPDATE SET name=excluded.name,note=excluded.note,recent=excluded.recent",
                     key, workspace.name(), workspace.note(), System.currentTimeMillis());
+            db.update("INSERT INTO preparation VALUES(?,?) ON CONFLICT(root) DO UPDATE SET config=excluded.config", key, config);
             db.update("DELETE FROM dependency WHERE root=?", key);
             db.update("DELETE FROM environment WHERE root=?", key);
             db.update("DELETE FROM service WHERE root=?", key);
@@ -102,7 +124,12 @@ public class WorkspaceStore {
                         db.queryForList("SELECT target FROM dependency WHERE root=? AND service=? ORDER BY rowid",
                                 String.class, root, name), variables);
             }, root);
-            return new Workspace(root, row.getString("name"), row.getString("note"), services);
+            var configs = db.queryForList("SELECT config FROM preparation WHERE root=?", String.class, root);
+            if (configs.isEmpty()) return new Workspace(root, row.getString("name"), row.getString("note"), services);
+            try {
+                var saved = new com.fasterxml.jackson.databind.ObjectMapper().readValue(configs.get(0), Workspace.class);
+                return new Workspace(root, row.getString("name"), row.getString("note"), services, saved.checks(), saved.tasks());
+            } catch (IOException error) { throw new IllegalStateException("Invalid preparation configuration", error); }
         }));
     }
 }

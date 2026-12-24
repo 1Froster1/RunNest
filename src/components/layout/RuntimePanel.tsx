@@ -50,9 +50,11 @@ export function ServiceActions({
 export function LogPanel({
   runtime,
   names,
+  labels = {},
 }: {
   runtime: Runtime
   names: string[]
+  labels?: Record<string, string>
 }) {
   const { logs, connected, gap, clear, t } = runtime
   const [filter, setFilter] = useState('')
@@ -82,7 +84,9 @@ export function LogPanel({
         >
           <option value="">{t('run.all')}</option>
           {names.map(n => (
-            <option key={n}>{n}</option>
+            <option key={n} value={n}>
+              {labels[n] ?? n}
+            </option>
           ))}
         </select>
         <input
@@ -122,7 +126,9 @@ export function LogPanel({
             <span className="text-slate-400">
               {new Date(l.time).toLocaleTimeString()}{' '}
             </span>
-            <span className="text-sky-300">{l.service} </span>
+            <span className="text-sky-300">
+              {labels[l.service] ?? l.service}{' '}
+            </span>
             <span
               className={
                 l.stream === 'stderr'

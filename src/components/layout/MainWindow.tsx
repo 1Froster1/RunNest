@@ -49,7 +49,7 @@ export function MainWindow() {
   const [draft, setDraft] = useState('')
   const [imports, setImports] = useState<Service[]>([])
   const [name, setName] = useState('')
-  const client = useQueryClient()
+  const client = useQueryClient()//获取 React Query 的客户端对象，用来操作缓存数据。
   const key = ['workspaces']
   const query = useQuery({
     queryKey: key,
@@ -65,9 +65,9 @@ export function MainWindow() {
     },
     onError: e => toast.error(String(e)),
   })
-  const projects = query.data ?? []
+  const projects = query.data ?? [] //有值就用，没值才使用默认值
   const current = projects[0]
-  const active = current?.root ?? ''
+  const active = current?.root ?? ''//这里的 ?. 是可选链，current存在就用current root存在就用root。如果 current 不存在，不会报错，而是返回 undefined。
   const select = (root: string) => mutation.mutate({ action: 'select', root })
   async function save(project: Workspace) {
     await mutation.mutateAsync({ action: 'save', project })
@@ -80,7 +80,11 @@ export function MainWindow() {
         multiple: false,
         title: t('dock.add'),
       })
-      if (!path) return
+      if (!path) return //用户取消 结束函数
+      /*
+      检查选择的路径是否已经存在。
+      === 严格对等 == 普通对等 1 == ‘1’ 也成立 因为会类型转换
+      */
       const existing = projects
         .map(p => p.root)
         .find(
